@@ -198,6 +198,7 @@ static void config_send_html() {
         ".reset-report .rr-note{font-size:0.78em;color:#b8a98b;margin-top:10px;}"
         "</style></head><body>"
         "<h1>&#x1f4e1; RTNode</h1>"
+        "<p class='note'>Modified build of v1.0.56: several WiFi networks</p>"
     );
 
     // ── Node public hash ──
