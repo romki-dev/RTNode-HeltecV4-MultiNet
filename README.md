@@ -194,6 +194,7 @@ The web form's sections include:
 | **WiFi** | Enable/Disable |
 | **SSID** | Your WiFi network name |
 | **Password** | WiFi password |
+| **SSID 2 to 4, Password 2 to 4** | Optional further networks. The node joins one at a time: after a start it tries them in order, about 10 seconds each, until one answers. It stays on that one until it is lost, then restarts and tries again from the first. Networks 2 to 4 are kept in NVS, so firmware without this feature ignores them and keeps using the first |
 
 #### 🌐 TCP Backbone
 | Field | Description |
