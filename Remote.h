@@ -14,6 +14,10 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <WiFi.h>
+#ifdef FIREWALL_MODE
+  #include <Preferences.h>
+  #include "WifiNetworks.h"
+#endif
 
 #if CONFIG_IDF_TARGET_ESP32
   #include "esp32/rom/rtc.h"
@@ -74,6 +78,59 @@ void wifi_psk_save(const char *psk, size_t len) {
   EEPROM.write(config_addr(ADDR_CONF_PSK_MORE), (len > 32) ? WIFI_PSK_CONTINUES : 0x00);
   for (uint8_t i = 32; i < 64; i++) { EEPROM.write(config_addr(ADDR_CONF_PSK_EXT+i-32), (i < len) ? psk[i] : 0x00); }
 }
+
+#ifdef FIREWALL_MODE
+// Networks 2 to WIFI_NETWORK_COUNT are kept in NVS: the EEPROM area has no
+// room left for them. Here they are numbered from 1, network 1 being 0.
+#define WIFI_NETWORKS_NVS "rtnode-wifi"
+
+WifiRotation wifi_rotation;
+
+// Fills ssid (33 bytes) and psk (WIFI_PSK_MAX_LEN+1 bytes); both are empty
+// where nothing is saved.
+void wifi_extra_load(uint8_t n, char *ssid, char *psk) {
+  ssid[0] = 0x00; psk[0] = 0x00;
+  char ssid_key[8]; char psk_key[8];
+  snprintf(ssid_key, sizeof(ssid_key), "ssid%u", n);
+  snprintf(psk_key, sizeof(psk_key), "psk%u", n);
+  Preferences prefs;
+  if (!prefs.begin(WIFI_NETWORKS_NVS, true)) { return; }
+  if (prefs.isKey(ssid_key)) { prefs.getString(ssid_key, ssid, 33); }
+  if (prefs.isKey(psk_key))  { prefs.getString(psk_key, psk, WIFI_PSK_MAX_LEN+1); }
+  prefs.end();
+}
+
+// An empty name removes the network. False if the flash write failed.
+bool wifi_extra_save(uint8_t n, const char *ssid, const char *psk) {
+  char ssid_key[8]; char psk_key[8];
+  snprintf(ssid_key, sizeof(ssid_key), "ssid%u", n);
+  snprintf(psk_key, sizeof(psk_key), "psk%u", n);
+  Preferences prefs;
+  if (!prefs.begin(WIFI_NETWORKS_NVS, false)) { return false; }
+  bool ok = true;
+  if (prefs.isKey(psk_key)) { ok = prefs.remove(psk_key) && ok; }
+  if (ssid[0] == 0x00) {
+    if (prefs.isKey(ssid_key)) { ok = prefs.remove(ssid_key) && ok; }
+  } else {
+    ok = (prefs.putString(ssid_key, ssid) > 0) && ok;
+    if (psk[0] != 0x00) { ok = (prefs.putString(psk_key, psk) > 0) && ok; }
+  }
+  prefs.end();
+  return ok;
+}
+
+// Which networks have a name, as WifiRotation takes it.
+uint8_t wifi_networks_saved() {
+  uint8_t first = EEPROM.read(config_addr(ADDR_CONF_SSID));
+  uint8_t saved = (first != 0x00 && first != 0xFF) ? 1 : 0;
+  char ssid[33]; char psk[WIFI_PSK_MAX_LEN+1];
+  for (uint8_t n = 1; n < WIFI_NETWORK_COUNT; n++) {
+    wifi_extra_load(n, ssid, psk);
+    if (ssid[0] != 0x00) { saved |= (1 << n); }
+  }
+  return saved;
+}
+#endif
 
 extern void host_disconnected();
 
@@ -183,6 +240,13 @@ void wifi_remote_init() {
   wr_ssid[32] = 0x00;
   for (uint8_t i = 0; i < 32; i++) { wr_ssid[i] = EEPROM.read(config_addr(ADDR_CONF_SSID+i)); if (wr_ssid[i] == 0xFF) { wr_ssid[i] = 0x00; } }
   wifi_psk_load(wr_psk);
+#ifdef FIREWALL_MODE
+  if (!wifi_init_ran) { wifi_rotation.begin(wifi_networks_saved()); }
+  if (wifi_mode == WR_WIFI_STA) {
+    if (wifi_rotation.current() > 0) { wifi_extra_load(wifi_rotation.current(), wr_ssid, wr_psk); }
+    Serial.printf("[WiFi] trying network %u: %s\r\n", (unsigned)wifi_rotation.current()+1, wr_ssid);
+  }
+#endif
   wr_channel = EEPROM.read(eeprom_addr(ADDR_CONF_WCHN)); if (wr_channel < 1 || wr_channel > 14) { wr_channel = WR_CHANNEL_DEFAULT; }
   wifi_remote_start();
   wifi_init_ran = true;
@@ -247,8 +311,16 @@ void wifi_update_status() {
   if (wr_wifi_status == WL_CONNECTED) { wr_device_ip = WiFi.localIP(); }
   if (wifi_mode == WR_WIFI_AP && wifi_initialized) { wr_device_ip = WiFi.softAPIP(); wr_wifi_status = WL_CONNECTED; }
   if (wifi_init_ran && wifi_mode == WR_WIFI_STA && wr_wifi_status != WL_CONNECTED) {
-    if (millis()-wr_last_connect_try >= WR_RECONNECT_INTERVAL_MS) { wifi_remote_init(); }
+    if (millis()-wr_last_connect_try >= WR_RECONNECT_INTERVAL_MS) {
+      #ifdef FIREWALL_MODE
+        wifi_rotation.retry();
+      #endif
+      wifi_remote_init();
+    }
   }
+#ifdef FIREWALL_MODE
+  if (wifi_mode == WR_WIFI_STA && wr_wifi_status == WL_CONNECTED) { wifi_rotation.joined(); }
+#endif
 }
 
 void update_wifi() {

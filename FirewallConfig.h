@@ -312,6 +312,8 @@ static void config_send_html() {
     html += F("</select>");
 
     html += F(
+        "<p class='note'>Up to four networks. The node joins one at a time and tries them in this "
+        "order until one answers. Clear an SSID to remove that network.</p>"
         "<label>SSID</label>"
         "<input name='ssid' maxlength='32' placeholder='Your WiFi network' value='"
     );
@@ -323,6 +325,19 @@ static void config_send_html() {
     );
     html += html_attr(cur_psk);
     html += F("'>");
+
+    // Networks 2 and up (WifiNetworks.h), blank where nothing is saved
+    for (uint8_t n = 1; n < WIFI_NETWORK_COUNT; n++) {
+        char extra_ssid[33];
+        char extra_psk[WIFI_PSK_MAX_LEN+1];
+        wifi_extra_load(n, extra_ssid, extra_psk);
+        String num = String((int)n + 1);
+        html += "<label>SSID " + num + " (optional)</label><input name='ssid" + num + "' maxlength='32' value='";
+        html += html_attr(extra_ssid);
+        html += "'><label>Password " + num + "</label><input name='psk" + num + "' type='password' maxlength='63' value='";
+        html += html_attr(extra_psk);
+        html += F("'>");
+    }
 
     // ── TCP Backbone Section ──
     html += F(
@@ -731,6 +746,17 @@ static void config_handle_save() {
 
     // Write PSK (up to 63 characters, see ROM.h)
     wifi_psk_save(psk.c_str(), psk.length());
+
+    // Networks 2 and up, only where the form has them
+    for (uint8_t n = 1; n < WIFI_NETWORK_COUNT; n++) {
+        String num = String((int)n + 1);
+        if (!config_server->hasArg("ssid" + num)) { continue; }
+        String extra_ssid = config_server->arg("ssid" + num).substring(0, 32);
+        String extra_psk  = config_server->arg("psk" + num).substring(0, WIFI_PSK_MAX_LEN);
+        if (!wifi_extra_save(n, extra_ssid.c_str(), extra_psk.c_str())) {
+            Serial.printf("[Config] WiFi network %u could not be saved\r\n", (unsigned)n + 1);
+        }
+    }
 
     // Set WiFi mode to STA
     EEPROM.write(eeprom_addr(ADDR_CONF_WIFI), WR_WIFI_STA);
